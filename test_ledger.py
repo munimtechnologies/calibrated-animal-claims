@@ -30,6 +30,13 @@ def load():
         return json.load(f)
 
 
+def md_text():
+    if not os.path.exists(MD_PATH):
+        return None
+    with open(MD_PATH, encoding="utf-8") as f:
+        return f.read()
+
+
 class TestLedger(unittest.TestCase):
     def setUp(self):
         self.d = load()
@@ -37,10 +44,10 @@ class TestLedger(unittest.TestCase):
         self.procs = [p for r in self.rows for p in r["procedures"]]
 
     def test_version(self):
-        self.assertEqual(self.d["version"], "calibrated-animal-claims-ledger-16")
-        if os.path.exists(MD_PATH):
-            with open(MD_PATH, encoding="utf-8") as f:
-                self.assertIn("(version 16)", f.read())
+        self.assertEqual(self.d["version"], "calibrated-animal-claims-ledger-17")
+        md = md_text()
+        if md is not None:
+            self.assertIn("(version 17)", md)
 
     def test_rows_complete(self):
         ids = [r["id"] for r in self.rows]
@@ -93,6 +100,18 @@ class TestLedger(unittest.TestCase):
                              sum(1 for r in self.rows if r["verdict"] == v))
         self.assertEqual(sum(s["verdicts"].values()), len(self.rows))
 
+    def test_md_procedure_rows_match_json(self):
+        # Version 17: every procedure in the JSON has exactly one six-cell row in LEDGER.md.
+        md = md_text()
+        if md is None:
+            return
+        section = md.split("## Published-style procedures in worlds with no effect")[1]
+        section = section.split("## Negative claims")[0]
+        rows = [ln for ln in section.splitlines() if ln.startswith("| ") and not ln.startswith("| claim")]
+        self.assertEqual(len(rows), len(self.procs))
+        for ln in rows:
+            self.assertEqual(ln.count("|"), 7, ln)
+
     def test_exact_clan_row(self):
         # Version 9: the clan Mantel row is an exact enumeration over all 7! relabelings.
         row = [r for r in self.rows if r["id"] == "whale-clan-marking"][0]
@@ -143,16 +162,15 @@ class TestLedger(unittest.TestCase):
         self.assertIn("Stage 8 graded MIXED", row["verdict_note"])
         pending = " ".join(self.d["pending"])
         self.assertNotIn("stage 8", pending)
-        if os.path.exists(MD_PATH):
-            with open(MD_PATH, encoding="utf-8") as f:
-                md = f.read()
-            self.assertIn("21 of 27 procedures", md)
+        md = md_text()
+        if md is not None:
+            self.assertIn("26 of 34 procedures", md)
             self.assertIn("results/stage8/stage8.json", md)
 
     def test_stage6_row(self):
         # Version 15: stage-6 human-speech positive control (READING-STAGE6.md,
         # results/stage6/grade6.json headline SPLIT_OR_UNRESOLVED). A detection test, not a
-        # false-alarm procedure, so it added no procedure (26 then; 27 since version 16).
+        # false-alarm procedure, so it added no procedure.
         row = [r for r in self.rows if r["id"] == "bengalese-mi-hierarchy"][0]
         self.assertIn("READING-STAGE6.md", row["calibrated_source"])
         for s in ("0 of 4 read-English analyses", "193,644 / 189,327 phones",
@@ -165,9 +183,8 @@ class TestLedger(unittest.TestCase):
         pending = " ".join(self.d["pending"])
         self.assertNotIn("speech)", pending)
         self.assertIn("stages 6B and 8B", pending)
-        if os.path.exists(MD_PATH):
-            with open(MD_PATH, encoding="utf-8") as f:
-                md = f.read()
+        md = md_text()
+        if md is not None:
             self.assertIn("READING-STAGE6.md", md)
             self.assertIn("Howard-Spink", md)
 
@@ -185,14 +202,60 @@ class TestLedger(unittest.TestCase):
         for s in ("92 of 110", "43 of 55", "13 of 48", "0.271", "Brier 0.1668"):
             self.assertIn(s, row["calibrated"])
         self.assertIn("UNCALIBRATED_LINKS_SURVIVE_LOCAL_STATE", row["verdict_note"])
-        self.assertEqual(len(self.procs), 27)
         pending = " ".join(self.d["pending"])
         self.assertNotIn("finch-repeat-links-test", pending)
-        if os.path.exists(MD_PATH):
-            with open(MD_PATH, encoding="utf-8") as f:
-                md = f.read()
+        md = md_text()
+        if md is not None:
             self.assertIn("READING-REPEAT-LINKS.md", md)
             self.assertIn("| 48 | 42 | 0.875 |", md)
+
+    def test_v17_rows(self):
+        # Version 17: recursion (NOT_DIAGNOSTIC), marmoset amendment 1 (position),
+        # chimpanzee convention (SURVIVES_BETWEEN_SITES_ONLY), shared taste
+        # (CODING_UNVERIFIABLE + SURVIVES_SPECIES_LEVEL). 27 procedures before, 34 now.
+        self.assertEqual(len(self.procs), 34)
+        rows = {r["id"]: r for r in self.rows}
+        rec = rows["primate-recursion"]
+        self.assertEqual(rec["verdict"], "NOT_SUPPORTED")
+        self.assertIn("NOT_DIAGNOSTIC", rec["verdict_note"])
+        rp = {p["id"]: (p["worlds"], p["hits"]) for p in rec["procedures"]}
+        self.assertEqual(rp, {"recursion-folds-hmm": (60, 56), "recursion-folds-bootstrap": (60, 2),
+                              "recursion-folds-trigram": (60, 0)})
+        for s in ("Real F 0.55", "HMM 0.65", "Brier 0.355"):
+            self.assertIn(s, rec["calibrated"])
+        mar = rows["marmoset-second-order"]
+        mp = {p["id"]: p for p in mar["procedures"]}
+        pos = mp["marmoset-loo-sequence-position"]
+        self.assertEqual((pos["worlds"], pos["hits"]), (499, 499))
+        self.assertEqual(pos["source_file"], "results/position_results.json")
+        for s in ("296.65 of the 303.20", "0.978", "p 0.008", "1,497 of 1,497", "Brier 0.255"):
+            self.assertIn(s, mar["calibrated"])
+        self.assertIn("SECOND_ORDER_BEYOND_POSITION", mar["verdict_note"])
+        con = rows["chimp-convention"]
+        self.assertEqual(con["verdict"], "SURVIVES_IN_PART")
+        self.assertEqual((con["procedures"][0]["worlds"], con["procedures"][0]["hits"]), (200, 200))
+        for s in ("p 0.00065", "9 of 200", "p 0.00042", "0.067", "Brier 0.161"):
+            self.assertIn(s, con["calibrated"])
+        self.assertIn("SURVIVES_BETWEEN_SITES_ONLY", con["verdict_note"])
+        tas = rows["animal-taste"]
+        self.assertEqual(tas["verdict"], "SURVIVES")
+        tp = {p["id"]: (p["worlds"], p["hits"]) for p in tas["procedures"]}
+        self.assertEqual(tp, {"taste-trial-ci-n1": (200, 154), "taste-trial-ci-n2": (200, 168)})
+        for s in ("9 of 11", "0.0107", "50.63% to 63.50%", "p 0.231", "Brier 0.147"):
+            self.assertIn(s, tas["calibrated"])
+        self.assertIn("AMENDMENT-1-KEYS.md", tas["verdict_note"])
+        pending = " ".join(self.d["pending"])
+        for gone in ("marmoset-order-test", "raspberry", "primate-recursion", "Nitschke"):
+            self.assertNotIn(gone, pending)
+        self.assertIn("animal-sound-taste-test amendment 1", pending)
+        self.assertTrue(any("Morita and Koda 2020" in p for p in self.d["prior_art"]))
+        md = md_text()
+        if md is not None:
+            for s in ("READING-RECURSION.md", "READING-POSITION.md", "READING-CONVENTION.md",
+                      "READING-TASTE.md", "| 60 (a hidden Markov model fitted to the marmoset calls) | 56 | 0.933 |",
+                      "| 200 (real community profiles shuffled across communities) | 200 | 1.000 |",
+                      "Verdicts: 11 SURVIVES, 2 SURVIVES_IN_PART, 5 NOT_SUPPORTED, 5 UNDECIDED."):
+                self.assertIn(s, md)
 
     def test_parrot_row(self):
         # Version 11: parrot AMENDMENT-2 robustness checks graded (READING-ROBUST.md).
